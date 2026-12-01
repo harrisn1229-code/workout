@@ -2,7 +2,8 @@
 /* Workout: offline-first tracker. Plain JS, no dependencies.
 
 DATA (localStorage; every read is validated by clean*(); older shapes are migrated by migrate())
- workout:v1     { v:2, sessions:[Session], routines:[Routine], exercises:[CustomEx], weeks:{ "<Monday ISO>": { days:[ [PlanItem]*7 ] } } }
+ workout:v1     { v:2, sessions:[Session], routines:[Routine], exercises:[CustomEx], weeks:{ "<Monday ISO>": { days:[ [PlanItem]*7 ] } },
+                  kinds:{ "<exercise name, lower case>": 'muscle'|'cardio' } }   kinds = manual Muscle/Cardio overrides only
  workout:prefs  { v:2, week:[7 x 'rest'|'workout'|'r:<routineId>'], goal, unit, warm:{on,type,min} }  (no timers anywhere)
  workout:active the Log screen's draft (new or an edit of a saved session), written on every change; resumed on open.
 
@@ -15,7 +16,8 @@ DATA (localStorage; every read is validated by clean*(); older shapes are migrat
            adds, "this week only" plans) copy the default week into weeks[monday]; "Reset week" deletes it.
  Session   { id, date, name, rid, planId:'<monday>:<itemId>'|'', start:ms, dur:sec (typed minutes, 0=unknown),
              warm:{type,min,dist}|null, ex:[{ name, type, group, note, sets:[Set] }] }
- Weekly goal counts each calendar day with at least one finished session once. */
+ Weekly goal counts each calendar day with at least one finished session once.
+ Muscle / Cardio is derived, never stored on sessions or routines (see exKind / listKind), so edits reclassify by themselves. */
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -113,8 +115,9 @@ function cleanSession(s) {
   return { id: String(s.id || uid()), date: s.date, name: String(s.name || (LEGACY_KIND[s.kind]) || 'Workout').slice(0, 40), rid: typeof s.rid === 'string' ? s.rid : '', planId: typeof s.planId === 'string' ? s.planId : '', start: num(s.start, 0), dur, warm: w, ex };
 }
 function cleanData(d, map) {
-  const out = { v: 2, sessions: [], routines: [], exercises: [], weeks: {} };
+  const out = { v: 2, sessions: [], routines: [], exercises: [], weeks: {}, kinds: {} };
   if (!isObj(d)) return out;
+  if (isObj(d.kinds)) for (const [k, v] of Object.entries(d.kinds)) if (v === 'muscle' || v === 'cardio') out.kinds[k.toLowerCase().slice(0, 60)] = v;
   if (Array.isArray(d.sessions)) out.sessions = d.sessions.map(cleanSession).filter(Boolean);
   if (Array.isArray(d.routines)) out.routines = d.routines.map(cleanRoutine).filter(Boolean);
   if (Array.isArray(d.exercises)) out.exercises = d.exercises.map(cleanCustom).filter(Boolean);
@@ -268,6 +271,32 @@ function bestFor(name) {
 }
 const allEx = () => { const m = new Map(); for (const c of data.exercises) m.set(c.name.toLowerCase(), { ...c, equip: 'custom' }); for (const l of LIB) if (!m.has(l.name.toLowerCase())) m.set(l.name.toLowerCase(), l); return [...m.values()]; };
 function exDefOf(name) { return allEx().find(x => x.name.toLowerCase() === name.toLowerCase()); }
+/* ---------- muscle / cardio ----------
+ exercise: manual override (History > Exercises) > group Cardio > library group > custom group Cardio > cardio-sounding name > muscle
+ session:  muscle if any exercise is muscle, else cardio if it has any exercise or a warm-up (a jump-rope-only log is cardio)
+ routine / plan item: the same rule on the routine's exercises; empty ones fall back to the name ("Long cardio", "Jump rope"). */
+const KIND_L = { muscle: 'Muscle', cardio: 'Cardio' };
+const CARDIO_RX = /jump ?rope|skipping|\brun|\bjog|treadmill|\bbik(e|ing)|cycling|\bspin\b|rowing|rower|\bswim|elliptical|stair ?(climb|master|mill)|cardio|hiit|sprint/i;
+function exKind(e, noOverride) {
+  const n = String(e.name || '').toLowerCase();
+  if (!noOverride && data.kinds[n]) return data.kinds[n];
+  if (e.group === 'Cardio') return 'cardio';
+  const lib = libFind(n);
+  if (lib) return lib.group === 'Cardio' ? 'cardio' : 'muscle';
+  const c = data.exercises.find(x => x.name.toLowerCase() === n);
+  if (c && c.group === 'Cardio') return 'cardio';
+  return CARDIO_RX.test(n) ? 'cardio' : 'muscle';
+}
+function nameKind(name) {
+  const s = String(name || '').trim(); if (!s) return '';
+  const d = exDefOf(s); if (d) return exKind(d);
+  return CARDIO_RX.test(s) ? 'cardio' : '';
+}
+const listKind = (ex, warm, name) => ex.some(e => exKind(e) === 'muscle') ? 'muscle' : ex.length || warm ? 'cardio' : nameKind(name);
+const sesKind = s => listKind(s.ex, s.warm, s.name);
+const routineKind = r => r ? listKind(r.ex, null, r.name) : '';
+const itemKind = it => it.kind === 'routine' ? routineKind(routineById(it.rid)) : nameKind(it.name);
+const kindTag = k => k ? `<span class="kt ${k}">${KIND_L[k]}</span>` : '';
 function recentEx() {
   const out = [], seen = new Set();
   for (const s of sortedSessions()) for (const e of s.ex) { const k = e.name.toLowerCase(); if (seen.has(k)) continue; seen.add(k); out.push(exDefOf(e.name) || { name: e.name, type: e.type, group: e.group, equip: '' }); if (out.length >= 8) return out; }
@@ -275,7 +304,7 @@ function recentEx() {
 }
 
 /* ---------- ui state ---------- */
-let view = { n: 'week' }, weekOff = 0, histTab = 'sessions';
+let view = { n: 'week' }, weekOff = 0, histTab = 'sessions', histKind = '';
 const ICON = {
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   l: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>', r: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
@@ -333,10 +362,12 @@ function viewWeek() {
   const t = todayS(), mon = addDays(mondayOf(t), weekOff * 7), sun = addDays(mon, 6);
   const plan = getPlan(mon), wk = data.sessions.filter(s => s.date >= mon && s.date <= sun);
   const n = new Set(wk.map(s => s.date)).size, g = prefs.goal;
+  const kc = { muscle: new Set(), cardio: new Set() };
+  for (const s of wk) { const k = sesKind(s); if (kc[k]) kc[k].add(s.date); }
   const title = weekOff === 0 ? 'This week' : weekOff === -1 ? 'Last week' : weekOff === 1 ? 'Next week' : `${fmtShort(mon)} – ${fmtShort(sun)}`;
   let h = `<div class="wk-top"><h2 class="h">${title}</h2><button class="arr" data-a="wk" data-d="-1" aria-label="Previous week">${ICON.l}</button><button class="arr" data-a="wk" data-d="1" aria-label="Next week">${ICON.r}</button></div>
     <div class="sub" style="margin:0 .125rem">${weekOff === 0 ? fmtShort(mon) + ' – ' + fmtShort(sun) : ''}</div>
-    <div class="prog"><div class="pg"><b>Workouts <span>${n} / ${g}</span></b><div class="trk"><i style="width:${clamp(n / g, 0, 1) * 100}%"></i></div></div></div>`;
+    <div class="prog"><div class="pg"><b>Workouts <span>${n} / ${g}</span>${n ? `<em class="kc"><i class="muscle">${kc.muscle.size} muscle</i> · <i class="cardio">${kc.cardio.size} cardio</i></em>` : ''}</b><div class="trk"><i style="width:${clamp(n / g, 0, 1) * 100}%"></i></div></div></div>`;
   if (active) h += `<button class="resume" data-a="resume"><span>${esc(active.name)}<br><small>Log in progress</small></span>${sm(ICON.r, 20)}</button>`;
   else h += `<button class="pri sw-start" data-a="logblank">Log workout</button>`;
   h += '<div class="days">';
@@ -349,11 +380,11 @@ function viewWeek() {
       const st = ses ? 'done' : it.skip ? 'skip' : isT ? 'today' : 'up';
       const tag = it.skip && !ses ? '<span class="tag">Skipped</span>' : '';
       const can = !ses && !it.skip && date <= t && it.kind === 'routine' && routineById(it.rid);
-      rows += `<div class="it ${st}"><button class="it-m" data-a="item" data-d="${i}" data-id="${it.id}"><span class="it-n">${esc(itemName(it))}</span>${tag}${ses ? `<span class="chk">${ICON.ck}</span>` : ''}</button>${can ? `<button class="mini" data-a="done" data-d="${i}" data-id="${it.id}">Done</button>` : ''}</div>`;
+      rows += `<div class="it ${st}"><button class="it-m" data-a="item" data-d="${i}" data-id="${it.id}"><span class="it-t"><span class="it-n">${esc(itemName(it))}</span>${kindTag(ses ? sesKind(ses) : itemKind(it))}</span>${tag}${ses ? `<span class="chk">${ICON.ck}</span>` : ''}</button>${can ? `<button class="mini" data-a="done" data-d="${i}" data-id="${it.id}">Done</button>` : ''}</div>`;
       if (st === 'today') rows += `<button class="big" data-a="item" data-d="${i}" data-id="${it.id}">Log</button>`;
     }
     for (const s of wk.filter(s => s.date === date && !linked.has(s.planId)))
-      rows += `<div class="it done"><button class="it-m" data-a="view" data-id="${s.id}"><span class="it-n">${esc(s.name)}</span><span class="tag">Extra</span><span class="chk">${ICON.ck}</span></button></div>`;
+      rows += `<div class="it done"><button class="it-m" data-a="view" data-id="${s.id}"><span class="it-t"><span class="it-n">${esc(s.name)}</span>${kindTag(sesKind(s))}</span><span class="tag">Extra</span><span class="chk">${ICON.ck}</span></button></div>`;
     if (!plan[i].length && !rows) rows = `<div class="it rest"><button class="it-m" data-a="item" data-d="${i}" data-id=""><span class="it-n">Rest</span></button></div>`;
     h += `<div class="day ${isT ? 'today' : ''} ${past ? 'past' : ''}"><div class="dd"><b>${DAYS[i]}</b><span>${parseD(date).getDate()}</span></div><div class="its">${rows}</div><button class="plus" data-a="more" data-d="${i}" aria-label="Plan ${DAYS[i]}">${ICON.dots}</button></div>`;
   }
@@ -471,7 +502,7 @@ function doneItem(mon, it) {
 function viewLog() {
   const a = active;
   if (!a) return { bar: topbar('Workout'), html: '' };
-  const bar = `<button class="round" data-a="lback" aria-label="Back">${ICON.l}</button><h1 class="wm">${a.edit ? 'Edit' : 'Log'}</h1>`;
+  const bar = `<button class="round" data-a="lback" aria-label="Back">${ICON.l}</button><h1 class="wm">${a.edit ? 'Edit' : 'Log'}</h1>${kindTag(listKind(a.ex, a.warm.on && nn(a.warm.min) > 0, a.name))}`;
   let h = `<div class="card"><div class="fld"><input class="txt" type="date" data-in="ldate" value="${a.date}" aria-label="Date"><input class="txt" inputmode="numeric" data-in="ldur" placeholder="Minutes" value="${esc(a.dur)}" aria-label="Minutes"></div>
     <input class="txt" data-in="lname" value="${esc(a.name)}" maxlength="40" aria-label="Name" style="margin-top:.5rem"></div>`;
   if (!a.edit && data.routines.length) h += `<div class="chips rts"><button class="chip" data-a="lrid" data-id="" aria-pressed="${!a.rid}">Blank</button>${data.routines.map(r => `<button class="chip" data-a="lrid" data-id="${r.id}" aria-pressed="${a.rid === r.id}">${esc(r.name)}</button>`).join('')}</div>`;
@@ -513,7 +544,7 @@ function routineFromRows(name, exs) { const r = cleanRoutine({ id: 'r' + uid(), 
 
 /* ----- Exercise picker ----- */
 let pk = null;
-const pRow = (x, sel) => `<button class="prow" data-s="pick" data-n="${esc(x.name)}" aria-pressed="${sel}"><span class="g"><b>${esc(x.name)}</b><small>${esc(x.group)}${x.equip ? ' · ' + esc(x.equip) : ''}</small></span><span class="pc">${ICON.ck}</span></button>`;
+const pRow = (x, sel) => { const k = exKind(x); return `<button class="prow" data-s="pick" data-n="${esc(x.name)}" aria-pressed="${sel}"><span class="g"><b>${esc(x.name)}</b><small><span class="kt ${k}">${k === 'cardio' ? 'Cardio' : esc(x.group && x.group !== 'Cardio' ? x.group : 'Muscle')}</span>${x.equip && x.equip !== 'cardio' ? ' · ' + esc(x.equip) : ''}</small></span><span class="pc">${ICON.ck}</span></button>`; };
 function drawPicker() {
   const q = pk.q.trim().toLowerCase(), all = allEx();
   let h = '';
@@ -522,7 +553,7 @@ function drawPicker() {
     if (rc.length) h += `<div class="lab">Recent</div>` + rc.map(x => pRow(x, pk.sel.has(x.name.toLowerCase()))).join('');
     h += `<div class="lab">All</div>`;
   }
-  const list = (q ? all.filter(x => q.split(/\s+/).every(t => (x.name + ' ' + x.group + ' ' + (x.equip || '')).toLowerCase().includes(t))) : all).sort((a, b) => a.name.localeCompare(b.name));
+  const list = (q ? all.filter(x => q.split(/\s+/).every(t => (x.name + ' ' + x.group + ' ' + (x.equip || '') + ' ' + exKind(x)).toLowerCase().includes(t))) : all).sort((a, b) => a.name.localeCompare(b.name));
   h += list.map(x => pRow(x, pk.sel.has(x.name.toLowerCase()))).join('');
   if (q && !list.some(x => x.name.toLowerCase() === q)) h += `<button class="prow" data-s="create" data-n="${esc(pk.q.trim())}"><span class="g"><b>Create “${esc(pk.q.trim())}”</b></span><span class="pc plus-c">${ICON.plus}</span></button>`;
   $('#pl').innerHTML = h;
@@ -533,23 +564,36 @@ function showPicker() {
     <div class="two" style="margin-top:.75rem"><button class="sec-b" data-s="create">Create exercise</button><button class="pri" id="pa" data-s="add" disabled>Add</button></div>`, {
     pick: b => { const n = b.dataset.n.toLowerCase(), x = exDefOf(b.dataset.n); if (pk.sel.has(n)) pk.sel.delete(n); else pk.sel.set(n, x); drawPicker(); },
     add: () => { const l = [...pk.sel.values()], cb = pk.cb; closeSheet(); cb(l); },
-    create: b => createForm(b.dataset.n || ''),
+    create: b => { pk.form = null; createForm(b.dataset.n || ''); },
   });
   drawPicker();
 }
-function createForm(name, group = 'Arms', type = 'wr') {
-  pk.form = { group, type };
+const MUSCLE_GROUPS = GROUPS.filter(g => g !== 'Cardio');
+function createForm(name, f) {
+  f = pk.form = f || { kind: CARDIO_RX.test(name) ? 'cardio' : 'muscle', group: 'Arms', type: CARDIO_RX.test(name) ? 'time' : 'wr' };
   sheet(`<h2>New exercise</h2><input class="txt" id="cn" placeholder="Name" maxlength="60" value="${esc(name)}">
-    <div class="lab">Group</div><div class="chips" id="cg">${GROUPS.map(g => `<button class="chip" data-s="cgrp" data-v="${g}" aria-pressed="${g === group}">${g}</button>`).join('')}</div>
-    <div class="lab">Type</div><div class="chips" id="ct">${Object.entries(TYPES).map(([k, v]) => `<button class="chip" data-s="ctyp" data-v="${k}" aria-pressed="${k === type}">${v}</button>`).join('')}</div>
+    <div class="lab">Kind</div><div class="seg sm" id="ck">${Object.entries(KIND_L).map(([k, v]) => `<button data-s="ckind" data-v="${k}" aria-pressed="${k === f.kind}">${v}</button>`).join('')}</div>
+    ${f.kind === 'muscle' ? `<div class="lab">Group</div><div class="chips" id="cg">${MUSCLE_GROUPS.map(g => `<button class="chip" data-s="cgrp" data-v="${g}" aria-pressed="${g === f.group}">${g}</button>`).join('')}</div>` : ''}
+    <div class="lab">Type</div><div class="chips" id="ct">${Object.entries(TYPES).map(([k, v]) => `<button class="chip" data-s="ctyp" data-v="${k}" aria-pressed="${k === f.type}">${v}</button>`).join('')}</div>
     <div class="two" style="margin-top:1rem"><button class="sec-b" data-s="cback">Cancel</button><button class="pri" data-s="csave">Save</button></div>`, {
+    ckind: b => {
+      const k = b.dataset.v; if (k === f.kind) return;
+      const type = k === 'cardio' ? (f.type === 'wr' || f.type === 'reps' ? 'time' : f.type) : (f.type === 'time' || f.type === 'dist' ? 'wr' : f.type);
+      createForm($('#cn').value || '', { ...f, kind: k, type });
+    },
     cgrp: b => { pk.form.group = b.dataset.v; document.querySelectorAll('#cg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); },
     ctyp: b => { pk.form.type = b.dataset.v; document.querySelectorAll('#ct button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); },
     cback: () => { showPicker(); },
     csave: () => {
       const n = ($('#cn').value || '').trim().slice(0, 60); if (!n) { $('#cn').focus(); return; }
       let x = exDefOf(n);
-      if (!x) { x = { name: n, group: pk.form.group, type: pk.form.type, equip: 'custom' }; data.exercises.push({ name: n, group: x.group, type: x.type }); saveData(); }
+      if (!x) {
+        const fm = pk.form, group = fm.kind === 'cardio' ? 'Cardio' : fm.group;
+        x = { name: n, group, type: fm.type, equip: 'custom' }; data.exercises.push({ name: n, group, type: fm.type });
+        if (exKind(x, true) !== fm.kind) data.kinds[n.toLowerCase()] = fm.kind; // e.g. a muscle move whose name sounds like cardio
+        else delete data.kinds[n.toLowerCase()];
+        saveData();
+      }
       pk.sel.set(x.name.toLowerCase(), x); pk.q = ''; showPicker();
     },
   });
@@ -558,33 +602,43 @@ function pickExercises(cb) { pk = { q: '', sel: new Map(), cb }; showPicker(); }
 
 /* ----- History ----- */
 function viewHist() {
-  let h = `<div class="seg" style="margin:.25rem 0 1rem"><button data-a="htab" data-t="sessions" aria-pressed="${histTab === 'sessions'}">Sessions</button><button data-a="htab" data-t="ex" aria-pressed="${histTab === 'ex'}">Exercises</button></div>`;
+  let h = `<div class="seg" style="margin:.25rem 0 .6rem"><button data-a="htab" data-t="sessions" aria-pressed="${histTab === 'sessions'}">Sessions</button><button data-a="htab" data-t="ex" aria-pressed="${histTab === 'ex'}">Exercises</button></div>`;
+  if (data.sessions.length) h += `<div class="chips hk">${[['', 'All'], ...Object.entries(KIND_L)].map(([k, v]) => `<button class="chip" data-a="hkind" data-k="${k}" aria-pressed="${histKind === k}">${v}</button>`).join('')}</div>`;
+  const none = what => `<p class="empty">No ${histKind ? histKind + ' ' : ''}${what}${histKind ? '' : ' yet'}</p>`;
   if (histTab === 'sessions') {
-    const ss = sortedSessions();
-    h += ss.length ? '<ul class="list">' + ss.map(s => {
+    const ss = sortedSessions().map(s => [s, sesKind(s)]).filter(([, k]) => !histKind || k === histKind);
+    h += ss.length ? '<ul class="list">' + ss.map(([s, k]) => {
       const sets = s.ex.reduce((n, e) => n + e.sets.length, 0);
-      return `<li><button class="row go" data-a="view" data-id="${s.id}"><span class="g"><b>${esc(s.name)}</b><small>${fmtLong(s.date)}</small></span><span class="r">${s.dur < 60 ? s.dur + 's' : Math.round(s.dur / 60) + ' min'}${sets ? ' · ' + sets + (sets === 1 ? ' set' : ' sets') : ''}</span></button></li>`;
-    }).join('') + '</ul>' : '<p class="empty">No sessions yet</p>';
+      return `<li><button class="row go" data-a="view" data-id="${s.id}"><span class="g"><b>${esc(s.name)}</b><small>${k ? kindTag(k) + ' · ' : ''}${fmtLong(s.date)}</small></span><span class="r">${s.dur < 60 ? s.dur + 's' : Math.round(s.dur / 60) + ' min'}${sets ? ' · ' + sets + (sets === 1 ? ' set' : ' sets') : ''}</span></button></li>`;
+    }).join('') + '</ul>' : none('sessions');
   } else {
     const names = new Map();
     for (const s of sortedSessions()) for (const e of s.ex) if (!names.has(e.name.toLowerCase())) names.set(e.name.toLowerCase(), e);
-    h += names.size ? '<ul class="list">' + [...names.values()].sort((a, b) => a.name.localeCompare(b.name)).map(e => {
+    const list = [...names.values()].map(e => [e, exKind(e)]).filter(([, k]) => !histKind || k === histKind).sort((a, b) => a[0].name.localeCompare(b[0].name));
+    h += list.length ? '<ul class="list">' + list.map(([e, k]) => {
       const l = fmtSets(lastFor(e.name), e);
-      return `<li><button class="row go" data-a="exhist" data-n="${esc(e.name)}"><span class="g"><b>${esc(e.name)}</b><small>Last ${esc(l || '–')}</small></span><span class="r">${esc(bestFor(e.name))}</span></button></li>`;
-    }).join('') + '</ul>' : '<p class="empty">No exercises yet</p>';
+      return `<li><button class="row go" data-a="exhist" data-n="${esc(e.name)}"><span class="g"><b>${esc(e.name)}</b><small>${kindTag(k)} · Last ${esc(l || '–')}</small></span><span class="r">${esc(bestFor(e.name))}</span></button></li>`;
+    }).join('') + '</ul>' : none('exercises');
   }
   return { bar: topbar('History'), html: h };
 }
 function exHistSheet(name) {
-  const rows = [];
-  for (const s of sortedSessions()) { const e = s.ex.find(x => x.name === name); if (e) rows.push(`<li class="row"><span class="g"><b>${fmtShort(s.date)}</b></span><span class="r">${esc(fmtSets(e.sets, e))}</span></li>`); if (rows.length >= 10) break; }
-  sheet(`<h2>${esc(name)}</h2><ul class="list" style="margin:0">${rows.join('')}</ul>`, {});
+  const rows = []; let ex = null;
+  for (const s of sortedSessions()) { const e = s.ex.find(x => x.name === name); if (e) { ex = ex || e; rows.push(`<li class="row"><span class="g"><b>${fmtShort(s.date)}</b></span><span class="r">${esc(fmtSets(e.sets, e))}</span></li>`); } if (rows.length >= 10) break; }
+  const k = exKind(ex || { name });
+  sheet(`<h2>${esc(name)}</h2><div class="seg sm ek">${Object.entries(KIND_L).map(([v, l]) => `<button data-s="kind" data-v="${v}" aria-pressed="${k === v}">${l}</button>`).join('')}</div><ul class="list" style="margin:0">${rows.join('')}</ul>`, {
+    kind: b => { // a manual override, kept only when it differs from what the app would work out on its own
+      const n = name.toLowerCase(), v = b.dataset.v;
+      if (exKind(ex || { name }, true) === v) delete data.kinds[n]; else data.kinds[n] = v;
+      saveData(); exHistSheet(name); render();
+    },
+  });
 }
 /* ----- Routines ----- */
 const rSummary = r => { const n = r.ex.length, st = r.ex.reduce((a, e) => a + e.sets.length, 0); return n ? `${n} ${n === 1 ? 'exercise' : 'exercises'} · ${st} ${st === 1 ? 'set' : 'sets'}` : 'Empty'; };
 function viewRoutines() {
   let h = `<button class="pri" data-a="rnew" style="margin:.25rem 0 1rem">New routine</button>`;
-  h += data.routines.length ? '<ul class="list">' + data.routines.map(r => `<li class="rrow"><button class="row go" data-a="redit" data-id="${r.id}"><span class="g"><b>${esc(r.name)}</b><small>${esc(rSummary(r))}</small></span></button><button class="mini" data-a="rstart" data-id="${r.id}">Log</button></li>`).join('') + '</ul>' : '<p class="empty">No routines yet</p>';
+  h += data.routines.length ? '<ul class="list">' + data.routines.map(r => `<li class="rrow"><button class="row go" data-a="redit" data-id="${r.id}"><span class="g"><b>${esc(r.name)}</b><small>${r.ex.length ? kindTag(routineKind(r)) + ' · ' : ''}${esc(rSummary(r))}</small></span></button><button class="mini" data-a="rstart" data-id="${r.id}">Log</button></li>`).join('') + '</ul>' : '<p class="empty">No routines yet</p>';
   return { bar: topbar('Routines'), html: h };
 }
 function viewRoutine() {
@@ -619,6 +673,7 @@ const A = {
   resume: () => go({ n: 'log' }),
   view: b => openEdit(b.dataset.id),
   htab: b => { histTab = b.dataset.t; render(); },
+  hkind: b => { histKind = b.dataset.k; render(); },
   exhist: b => exHistSheet(b.dataset.n),
   /* log */
   item: b => { const mon = wkMon(), d = +b.dataset.d, it = b.dataset.id ? getPlan(mon)[d].find(x => x.id === b.dataset.id) : null, ses = it && sesFor(mon, it); if (ses) openEdit(ses.id); else logFor(addDays(mon, d), it, mon); },

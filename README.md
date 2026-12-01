@@ -8,6 +8,7 @@ No timers, no keep-awake, no sounds, no notifications: it is a notebook you fill
 - **Done:** on a day with a routine planned (today or earlier) one tap logs it with last time's values (Undo / Edit in the toast).
 - **Log screen:** date, optional minutes, routine chips (planned one preselected, or Blank). Exercises come prefilled with last time's values. Per exercise: "Same as last time", big - / + steppers for every set at once, per-set keypad inputs, add/remove sets, reorder, note. Add exercises from the picker (search, recent first, ~65 built-in, create your own). Set types: weight x reps, reps, time, distance + time. Drafts survive a reload; editing a saved session uses the same screen.
 - **Warm-up / cardio:** a typed amount (Jump rope, Run, Bike, Row, Other + minutes + optional distance). The last one is remembered and prefilled; Remove/Add per log.
+- **Muscle / Cardio:** every workout is tagged automatically from what's in it: any strength exercise makes it Muscle; only cardio exercises or just a warm-up (e.g. a jump-rope-only log) makes it Cardio. Shown on Week rows (with a "1 muscle · 1 cardio" count under the goal), History (All / Muscle / Cardio filter), Routines, the exercise picker and the Log screen. New exercises pick Muscle or Cardio first. If an exercise lands in the wrong one, flip it in History > Exercises > tap it.
 - **Routines:** save from the Log screen (new or editing), build directly, rename, reorder, sets/reps, duplicate, delete. If a log started from a routine changes its exercises or set counts, Save asks to update the routine or keep it as is.
 - History (sessions, per-exercise), light/dark, lb/kg, export/import backup, erase all.
 
@@ -17,6 +18,7 @@ Everything stays on the device in `localStorage`. Export backup (Settings) gives
   - Set `{ w, r, t, d }` weight, reps, time (seconds), distance. Exercise type `wr | reps | time | dist`; time is entered in minutes for Cardio group, seconds otherwise.
   - Session `{ id, date, name, rid, planId, start, dur (typed minutes as seconds, 0 = unknown), warm:{type,min,dist}|null, ex:[{ name, type, group, note, sets }] }`
   - Routine `{ id, name, ex:[{ name, type, group, sets:[Set targets] }] }`
+  - `kinds` `{ "<exercise name, lower case>": 'muscle'|'cardio' }` manual overrides only; Muscle/Cardio is otherwise worked out from exercise groups (Cardio group = cardio) and never stored on sessions.
   - `exercises` custom `{ name, group, type }`; `weeks["<Monday>"] = { days:[[PlanItem] x 7] }` overrides, PlanItem `{ id, kind:'workout'|'routine', rid?, name?, skip? }` (empty day = Rest)
 - `workout:prefs` `{ v:2, week:[7 x 'rest'|'workout'|'r:<routineId>'], goal, unit, warm:{on,type,min} }`
 - `workout:active` the Log screen draft (new, or an edit of a saved session).

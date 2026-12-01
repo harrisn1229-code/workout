@@ -2,7 +2,7 @@
 :root{
   --paper:#F2F3F6;--surface:#FFFFFF;--ink:#14171F;--muted:#5F6675;--rule:#E3E6EC;
   --sh:0 0 0 1px rgb(20 24 44 / .07),0 1px 2px rgb(22 26 52 / .05);
-  --focus:#B76A00;--ok:#1F8F4E;--bad:#B3261E;--amber:#F5A93B;
+  --focus:#B76A00;--ok:#1F8F4E;--bad:#B3261E;--amber:#F5A93B;--mus:#B4531A;--car:#1D6CC9;
   --display:"Big Shoulders Display","Arial Narrow","Helvetica Neue",system-ui,sans-serif;
   --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,Roboto,"Segoe UI",sans-serif;
   --gut-l:max(16px,env(safe-area-inset-left,0px));--gut-r:max(16px,env(safe-area-inset-right,0px));
@@ -10,7 +10,7 @@
 }
 @media (prefers-color-scheme:dark){:root{
   --paper:#0D0E12;--surface:#181A20;--ink:#ECEEF4;--muted:#9BA1B0;--rule:#292D38;
-  --sh:0 0 0 1px rgb(255 255 255 / .06);--focus:#F5A93B;--ok:#52CC88;--bad:#FF8A7A;color-scheme:dark}}
+  --sh:0 0 0 1px rgb(255 255 255 / .06);--focus:#F5A93B;--ok:#52CC88;--bad:#FF8A7A;--mus:#FF9F5A;--car:#6FB1FF;color-scheme:dark}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{margin:0;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;background:var(--paper);color:var(--ink);
@@ -270,3 +270,17 @@ main.sess{padding-bottom:calc(6.5rem + env(safe-area-inset-bottom,0))}
 .plus svg{width:1.3rem;height:1.3rem}
 .toast{width:max-content;white-space:nowrap}
 .toast span{overflow:hidden;text-overflow:ellipsis;max-width:11rem}
+
+/* v4: muscle / cardio */
+.kt{flex:none;font-size:.6875rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;line-height:1.2}
+.kt.muscle,.kc .muscle{color:var(--mus)}
+.kt.cardio,.kc .cardio{color:var(--car)}
+.it-t{flex:0 1 auto;min-width:0;display:flex;flex-direction:column}
+.it-t .it-n{line-height:1.2}
+.it.skip .kt,.it.rest .kt{opacity:.6}
+.kc{float:right;font-style:normal;font-size:.8125rem;font-weight:700}
+.kc i{font-style:normal}
+.hk{margin:0 0 1rem}
+.hk .chip{height:2.1rem;padding:0 .9rem;font-size:.875rem}
+.ek{margin:-.25rem 0 .9rem}
+.bar-in>.kt{font-size:.75rem}
