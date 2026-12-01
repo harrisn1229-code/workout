@@ -171,9 +171,6 @@ textarea.txt{height:5rem;padding:.7rem 1rem;resize:none}
 .s-foot{margin-top:1rem}
 .s-foot .pri{height:3.5rem;font-size:1.125rem}
 .s-foot .sec-b{box-shadow:none;color:var(--muted);font-weight:600}
-.pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(1rem + env(safe-area-inset-bottom,0));z-index:15;display:flex;align-items:center;gap:.4rem;padding:.4rem .45rem .4rem 1.1rem;border-radius:99px;background:var(--ink);color:var(--paper);box-shadow:0 8px 24px -8px rgb(0 0 0 / .5)}
-.pill b{font:800 1.75rem/1 var(--display);font-variant-numeric:tabular-nums;min-width:3.6rem;margin-right:.25rem}
-.pill button{height:2.5rem;padding:0 .9rem;border-radius:99px;font-weight:700;font-size:.9375rem;background:color-mix(in srgb,var(--paper) 18%,transparent)}
 .sw .clock{font:800 4.5rem/1 var(--display);font-variant-numeric:tabular-nums;text-align:center;margin:.25rem 0 .75rem}
 .tgt{display:flex;align-items:center;justify-content:space-between;margin-top:.9rem}
 .fld{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
@@ -190,7 +187,7 @@ textarea.txt{height:5rem;padding:.7rem 1rem;resize:none}
 .hs{display:flex;gap:.5rem;align-items:center;margin-bottom:.4rem}
 .hs input{flex:1;min-width:0;height:2.75rem;border-radius:.8rem;border:0;text-align:center;font-weight:700;background:var(--paper);box-shadow:inset 0 0 0 1px var(--rule)}
 .hs span{width:1.5rem;color:var(--muted);font-weight:700}
-@media (prefers-reduced-motion:no-preference){.pill,.toast{animation:pop .18s ease-out}}
+@media (prefers-reduced-motion:no-preference){.toast{animation:pop .18s ease-out}}
 @keyframes pop{from{opacity:0;transform:translate(-50%,8px)}}
 .its>.mini{justify-self:start;margin:0 0 .25rem .25rem}
 .tpl-ex .tpl-r:first-of-type{flex-wrap:nowrap}
@@ -242,3 +239,34 @@ textarea.txt{height:5rem;padding:.7rem 1rem;resize:none}
 .tpl-ex .step button{width:1.9rem;height:1.9rem}
 .tpl-ex .step b{min-width:2.5rem}
 .pri:disabled{opacity:.4}
+
+/* v3: no timers, after-the-fact logging */
+.toast{display:flex;align-items:center;gap:.9rem;padding:.35rem .5rem .35rem 1.1rem;max-width:calc(100vw - 2rem)}
+.toast button{height:2.25rem;padding:0 .8rem;border-radius:99px;font-weight:800;font-size:.9375rem;background:color-mix(in srgb,var(--paper) 18%,transparent)}
+.pg b{font-weight:600;color:var(--muted)}.pg b span{color:var(--muted)}
+.trk{height:.25rem}
+.it .mini{height:2rem;padding:0 .75rem;margin-right:.1rem}
+.rts{margin-bottom:.75rem;flex-wrap:nowrap;overflow-x:auto;padding-bottom:.15rem}
+.rts .chip{flex:none}
+.log-foot{position:fixed;left:0;right:0;bottom:0;z-index:6;padding:.6rem var(--gut-r) calc(.6rem + env(safe-area-inset-bottom,0)) var(--gut-l);background:color-mix(in srgb,var(--paper) 90%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 -1px 0 var(--rule)}
+.log-foot .pri{max-width:40rem;margin:0 auto;height:3.25rem;font-size:1.125rem}
+main.sess{padding-bottom:calc(6.5rem + env(safe-area-inset-bottom,0))}
+.s-foot{margin-top:.5rem}
+.s-foot .sec-b{box-shadow:none;color:var(--muted);font-weight:600}
+.s-foot .sec-b.warn{color:var(--bad)}
+.stps{display:flex;gap:.6rem;margin:.1rem 0 .6rem}
+.stp{flex:1;display:flex;align-items:center;gap:.35rem;min-width:0}
+.stp .l{font-size:.75rem;font-weight:700;color:var(--muted);width:2.2rem}
+.stp button{flex:1;height:2.75rem;border-radius:.9rem;background:var(--paper);box-shadow:inset 0 0 0 1px var(--rule);font-size:1.4rem;font-weight:600;line-height:1}
+.stp button:active{transform:scale(.96)}
+.step.lg button{width:3rem;height:3rem;font-size:1.5rem}
+.stin{width:3.6rem;height:3rem;text-align:center;border:0;border-radius:.9rem;background:var(--paper);box-shadow:inset 0 0 0 1px var(--rule);font-weight:800;font-size:1.25rem;margin:0 .25rem}
+.dist{width:7rem;text-align:center}
+.warm-s .lab{margin:0}
+.ex-h{flex-wrap:wrap}
+.ex-h .chip{height:2rem;font-size:.8125rem;padding:0 .75rem}
+.ex-h .chip:disabled{opacity:.4}
+.ex-h h3{flex:1 1 8rem}
+.plus svg{width:1.3rem;height:1.3rem}
+.toast{width:max-content;white-space:nowrap}
+.toast span{overflow:hidden;text-overflow:ellipsis;max-width:11rem}
