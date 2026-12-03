@@ -16,7 +16,7 @@ No timers, no keep-awake, no sounds, no notifications: it is a notebook you fill
 ## Sync (optional)
 Settings > Sync with GitHub: a private repo (default `<owner>/workout-data`) and a fine-grained token with Contents read/write on only that repo, saved on the device.
 - `workout.json` in that repo: backup of data + prefs, written a few seconds after changes (skipped when nothing changed).
-- `inbox/*.json`: workouts dropped in from elsewhere (e.g. Claude logging one for you), same shape as "Add workouts from text". Picked up on open and on return to the app, added (ids already taken are skipped), then deleted from the inbox.
+- `inbox/*.json`: workouts dropped in from elsewhere (e.g. Claude logging one for you), same shape as "Add workouts from text". Picked up on open and on return to the app, added (ids already taken are skipped), then deleted from the inbox. A file can also hold `{ "app":"workout", "update":{ "sessions":[{ id, ...fields }] } }` to fill in or correct saved sessions by id.
 - Keys: `workout:ghToken`, `workout:ghRepo`, `workout:ghSeen`, `workout:ghLast`, `workout:ghStat`.
 
 Updates apply on their own: the service worker is network first (cache when offline or slow), checks for a new version on open and on return, and the page reloads once a new one takes over.

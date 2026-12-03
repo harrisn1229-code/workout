@@ -691,10 +691,23 @@ function addSessions(list, quiet) {
   }
   return out.length;
 }
+/* { app:'workout', update:{ sessions:[{ id, ...fields to change }] } } fills in or corrects saved sessions by id */
+const updList = j => isObj(j) && isObj(j.update) && Array.isArray(j.update.sessions) ? j.update.sessions.filter(x => isObj(x) && x.id) : null;
+function updateSessions(list, quiet) {
+  let n = 0;
+  for (const x of list) {
+    const i = data.sessions.findIndex(s => s.id === String(x.id)); if (i < 0) continue;
+    const c = cleanSession({ ...data.sessions[i], ...x, id: data.sessions[i].id }); if (!c) continue;
+    data.sessions[i] = c; n++;
+  }
+  if (n) { saveData(); toast(n === 1 ? 'Updated a workout' : `Updated ${n} workouts`); if (!quiet || view.n !== 'log') render(); }
+  return n;
+}
 function addFromText(txt) {
   let j = null;
   try { j = JSON.parse(txt); } catch { const m = txt.match(/\{[\s\S]*\}/); if (m) try { j = JSON.parse(m[0]); } catch {} }
-  const l = addList(j); return l ? addSessions(l) : 0;
+  const l = addList(j), u = updList(j);
+  return (l ? addSessions(l) : 0) + (u ? updateSessions(u) : 0);
 }
 
 /* ---------- GitHub sync (optional) ----------
@@ -722,16 +735,17 @@ const b64e = str => { const b = new TextEncoder().encode(str); let o = ''; for (
 const b64d = str => new TextDecoder().decode(Uint8Array.from(atob(String(str).replace(/\s/g, '')), c => c.charCodeAt(0)));
 async function pullInbox() {
   const list = await gh('/contents/inbox'); if (!Array.isArray(list)) return 0;
-  const seen = new Set(lsGet(GH.seen) || []), got = [];
+  const seen = new Set(lsGet(GH.seen) || []), got = [], upd = [];
   for (const f of list) {
     if (f.type !== 'file' || !/\.json$/i.test(f.name)) continue;
-    const j = await gh('/contents/' + ghPath(f.path)); let l = null;
-    try { l = addList(JSON.parse(b64d(j.content))); } catch {}
+    const j = await gh('/contents/' + ghPath(f.path)); let l = null, u = null;
+    try { const o = JSON.parse(b64d(j.content)); l = addList(o); u = updList(o); } catch {}
+    if (u && !seen.has('u:' + f.sha)) { seen.add('u:' + f.sha); upd.push(...u); }
     for (const x of l || []) { if (!isObj(x)) continue; const id = String(x.id || ''); if (id && seen.has(id)) continue; if (id) seen.add(id); got.push(x); }
-    if (l) try { await gh('/contents/' + ghPath(f.path), { method: 'DELETE', body: JSON.stringify({ message: 'Workout: picked up ' + f.name, sha: f.sha }) }); } catch {}
+    if (l || u) try { await gh('/contents/' + ghPath(f.path), { method: 'DELETE', body: JSON.stringify({ message: 'Workout: picked up ' + f.name, sha: f.sha }) }); } catch {}
   }
   lsSet(GH.seen, [...seen].slice(-500));
-  return got.length ? addSessions(got, true) : 0;
+  return (got.length ? addSessions(got, true) : 0) + (upd.length ? updateSessions(upd, true) : 0);
 }
 let ghSha = null;
 async function pushBackup() {
