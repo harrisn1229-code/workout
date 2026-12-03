@@ -799,6 +799,7 @@ function ghConnectSheet() {
           if (!ok) return fail(`The token works, but it can't see ${repo}. On GitHub, edit the token: Repository access › Only select repositories › add your private workout-data repo, and give it Contents: Read and write.`);
         }
       } catch (e) {
+        if (e.status === 401) return fail(`GitHub says this token isn't valid (${e.gh || 'Bad credentials'}). Usually it was regenerated after you copied it, or one character is off. Make a new token and copy it with the copy button.`);
         return fail(e.status ? `GitHub said ${e.status}${e.gh ? ': ' + e.gh : ''} (checking ${repo}, token ${tok.length} characters).` : `Couldn't reach GitHub (${e.message || e}). Check your connection and try again.`);
       }
       ghSha = null; lsPut(GH.last, null); msg('Connected. Syncing…');

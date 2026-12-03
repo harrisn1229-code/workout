@@ -1,6 +1,6 @@
 /* Network first for the app's own files (so a new version shows on the next open), falling back to the
    cache when offline or when the network takes over 2.5s. Raise VERSION whenever any file changes. */
-const VERSION = 'workout-v10';
+const VERSION = 'workout-v11';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'fonts/big-shoulders-display.woff2'];
 
 self.addEventListener('install', e => {
