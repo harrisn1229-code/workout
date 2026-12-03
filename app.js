@@ -750,7 +750,7 @@ async function syncNow(pull = true) {
   if (ghBusy) { ghAgain = true; return; }
   ghBusy = true;
   try { if (pull) { ghPulled = Date.now(); await pullInbox(); } await pushBackup(); lsSet(GH.stat, { at: Date.now(), err: '' }); }
-  catch (e) { lsSet(GH.stat, { at: Date.now(), err: e.status === 401 || e.status === 403 ? 'Token not accepted' : navigator.onLine === false ? 'Offline' : String(e.message || 'Failed') }); }
+  catch (e) { lsSet(GH.stat, { at: Date.now(), err: e.status === 401 ? 'Token not accepted' : e.status === 403 ? 'Token needs Contents: Read and write (GitHub 403)' : navigator.onLine === false ? 'Offline' : String(e.message || 'Failed') }); }
   ghBusy = false;
   if (view.n === 'settings') render();
   if (ghAgain) { ghAgain = false; syncNow(false); }
@@ -764,19 +764,46 @@ function syncRow() {
   const msg = st.err ? st.err : ago == null ? 'Not synced yet' : ago < 1 ? 'Synced just now' : ago < 60 ? `Synced ${ago} min ago` : `Synced ${fmtShort(iso(new Date(st.at)))}`;
   return `<li><button class="row" data-a="ghnow"><span class="g"><b>Sync now</b><small>${esc(ghRepo())} · ${esc(msg)}</small></span></button></li><li><button class="row warn" data-a="ghoff"><span class="g"><b>Turn off sync</b></span></button></li>`;
 }
+async function ghUserFetch(path, tok) { // /user endpoints, to tell a bad token apart from a repo the token can't see
+  const r = await fetch('https://api.github.com' + path, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + tok } });
+  return { status: r.status, body: r.ok ? await r.json() : null };
+}
 function ghConnectSheet() {
   sheet(`<h2>Sync with GitHub</h2><p class="sheet-p" style="font-size:.875rem">A private repo plus a fine-grained token with Contents read and write on just that repo.</p>
-    <input class="txt" id="ghr" placeholder="owner/repo" autocomplete="off" autocapitalize="off" value="${esc(ghRepo())}">
-    <input class="txt" id="ght" placeholder="Token (github_pat_…)" autocomplete="off" autocapitalize="off" style="margin-top:.5rem">
+    <input class="txt" id="ghr" placeholder="owner/repo" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(ghRepo())}">
+    <input class="txt" id="ght" placeholder="Token (github_pat_…)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="margin-top:.5rem">
+    <p class="sheet-p gh-msg" id="ghm" role="status" hidden></p>
     <div class="two" style="margin-top:.75rem"><button class="sec-b" data-s="no">Cancel</button><button class="pri" data-s="ok">Connect</button></div>`, {
     no: closeSheet,
     ok: async b => {
-      const repo = ($('#ghr').value || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$|\/$/g, ''), tok = ($('#ght').value || '').trim();
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !tok) return toast('Repo and token needed');
-      const oldR = lsRaw(GH.repo), oldT = ghTok(); lsPut(GH.repo, repo); lsPut(GH.token, tok); b.disabled = true;
-      let ok = false; try { ok = !!(await gh('')); } catch {}
-      if (!ok) { lsPut(GH.repo, oldR || null); lsPut(GH.token, oldT || null); b.disabled = false; return toast('Repo not found with that token'); }
-      ghSha = null; lsPut(GH.last, null); closeSheet(); toast('Connected'); await syncNow();
+      const msg = (t, bad) => { const m = $('#ghm'); if (!m) return; m.hidden = !t; m.textContent = t || ''; m.classList.toggle('bad', !!bad); };
+      let repo = ($('#ghr').value || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$|\/+$/g, '');
+      const tok = ($('#ght').value || '').replace(/\s+/g, '');
+      if (!tok) return msg('Paste the token first.', true);
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return msg('Repo should look like owner/name.', true);
+      b.disabled = true; msg('Checking…');
+      const oldR = lsRaw(GH.repo), oldT = ghTok(), fail = t => { lsPut(GH.repo, oldR || null); lsPut(GH.token, oldT || null); b.disabled = false; msg(t, true); };
+      try {
+        lsPut(GH.repo, repo); lsPut(GH.token, tok);
+        let ok = !!(await gh(''));
+        if (!ok) {
+          const u = await ghUserFetch('/user', tok);
+          if (u.status === 401) return fail("GitHub didn't accept that token. Copy it again (it starts with github_pat_) and paste it here.");
+          // the token works but can't see that repo: use the repo it can see, if that's clear
+          const l = await ghUserFetch('/user/repos?per_page=100&sort=updated', tok), all = Array.isArray(l.body) ? l.body : [];
+          const pick = all.filter(r => r.private && r.full_name.toLowerCase() !== (ghOwner() + '/workout').toLowerCase());
+          const best = pick.length === 1 ? pick[0] : pick.find(r => /workout/i.test(r.name));
+          if (best) { repo = best.full_name; $('#ghr').value = repo; lsPut(GH.repo, repo); ok = !!(await gh('')); }
+          if (!ok) return fail(`The token works, but it can't see ${repo}. On GitHub, edit the token: Repository access › Only select repositories › add your private workout-data repo, and give it Contents: Read and write.`);
+        }
+      } catch (e) {
+        return fail(e.status === 401 || e.status === 403 ? "GitHub didn't accept that token. Copy it again (it starts with github_pat_) and paste it here." : "Couldn't reach GitHub. Check your connection and try again.");
+      }
+      ghSha = null; lsPut(GH.last, null); msg('Connected. Syncing…');
+      await syncNow();
+      const st = lsGet(GH.stat) || {};
+      if (st.err) { b.disabled = false; return msg('Connected, but the first sync failed: ' + st.err + '. Fix it on GitHub, then tap Sync now in Settings.', true); }
+      closeSheet(); toast('Connected'); render();
     },
   });
 }

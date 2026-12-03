@@ -284,3 +284,6 @@ main.sess{padding-bottom:calc(6.5rem + env(safe-area-inset-bottom,0))}
 .hk .chip{height:2.1rem;padding:0 .9rem;font-size:.875rem}
 .ek{margin:-.25rem 0 .9rem}
 .bar-in>.kt{font-size:.75rem}
+
+.gh-msg{margin:.6rem 0 0;font-size:.875rem;color:var(--muted)}
+.gh-msg.bad{color:var(--bad)}
