@@ -4,7 +4,7 @@
 DATA (localStorage; every read is validated by clean*(); older shapes are migrated by migrate())
  workout:v1     { v:2, sessions:[Session], routines:[Routine], exercises:[CustomEx], weeks:{ "<Monday ISO>": { days:[ [PlanItem]*7 ] } },
                   kinds:{ "<exercise name, lower case>": 'muscle'|'cardio' } }   kinds = manual Muscle/Cardio overrides only
- workout:prefs  { v:2, week:[7 x 'rest'|'workout'|'r:<routineId>'], goal, unit, warm:{on,type,min} }  (no timers anywhere)
+ workout:prefs  { v:2, week:[7 x 'rest'|'workout'|'r:<routineId>'], goal, unit, warm:{on,type,min,phase} }  (no timers anywhere)
  workout:active the Log screen's draft (new or an edit of a saved session), written on every change; resumed on open.
 
  Set       { w, r, t, d }  weight, reps, time in SECONDS, distance (null when unused). Fields used depend on the type.
@@ -15,7 +15,8 @@ DATA (localStorage; every read is validated by clean*(); older shapes are migrat
  PlanItem  { id, kind:'workout'|'routine', rid?, name?, skip? }   an empty day = Rest. Week overrides (moves, skips,
            adds, "this week only" plans) copy the default week into weeks[monday]; "Reset week" deletes it.
  Session   { id, date, name, rid, planId:'<monday>:<itemId>'|'', start:ms, dur:sec (typed minutes, 0=unknown),
-             warm:{type,min,dist}|null, ex:[{ name, type, group, note, sets:[Set] }] }
+             warm:{type,min,dist,phase:'warm'|'cool'}|null, ex:[{ name, type, group, note, sets:[Set] }] }
+           warm is the one warm-up OR cool-down per log (either, not both).
  Weekly goal counts each calendar day with at least one finished session once.
  Muscle / Cardio is derived, never stored on sessions or routines (see exKind / listKind), so edits reclassify by themselves. */
 
@@ -51,7 +52,9 @@ const hms = ms => { const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor
 /* ---------- exercise library ---------- */
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Arms', 'Legs', 'Core', 'Cardio'];
 const TYPES = { wr: 'Weight × reps', reps: 'Reps only', time: 'Time', dist: 'Distance + time' };
-const WARM_TYPES = ['Jump rope', 'Run', 'Bike', 'Row', 'Other'];
+const WARM_TYPES = ['Jump rope', 'Run', 'Walk', 'Bike', 'Row', 'Other'];
+const PHASES = { warm: 'Warm-up', cool: 'Cool-down' };
+const phaseOf = p => p === 'cool' ? 'cool' : 'warm';
 const LIB = ('Bench press|Chest|barbell|wr;Incline bench press|Chest|barbell|wr;Dumbbell bench press|Chest|dumbbell|wr;Incline dumbbell press|Chest|dumbbell|wr;Dumbbell fly|Chest|dumbbell|wr;Chest press machine|Chest|machine|wr;Pec deck|Chest|machine|wr;Cable crossover|Chest|cable|wr;Push-up|Chest|bodyweight|reps;Dip|Chest|bodyweight|reps;'
   + 'Deadlift|Back|barbell|wr;Barbell row|Back|barbell|wr;Dumbbell row|Back|dumbbell|wr;Lat pulldown|Back|machine|wr;Seated cable row|Back|cable|wr;Pull-up|Back|bodyweight|reps;Chin-up|Back|bodyweight|reps;T-bar row|Back|machine|wr;Face pull|Back|cable|wr;Back extension|Back|bodyweight|reps;'
   + 'Overhead press|Shoulders|barbell|wr;Dumbbell shoulder press|Shoulders|dumbbell|wr;Arnold press|Shoulders|dumbbell|wr;Lateral raise|Shoulders|dumbbell|wr;Rear delt fly|Shoulders|dumbbell|wr;Cable lateral raise|Shoulders|cable|wr;Shoulder press machine|Shoulders|machine|wr;Barbell shrug|Shoulders|barbell|wr;'
@@ -109,8 +112,8 @@ function cleanSession(s) {
   let w = null;
   if (isObj(s.warm)) {
     const ty = WARM_TYPES.includes(s.warm.type) ? s.warm.type : 'Other';
-    if ('min' in s.warm) { const m = num(s.warm.min, 0); if (m > 0) w = { type: ty, min: m, dist: nn(s.warm.dist) }; }
-    else if (!s.warm.skipped && num(s.warm.sec, 0) > 0) w = { type: ty, min: Math.max(1, Math.round(num(s.warm.sec, 0) / 60)), dist: null }; // earlier timed warm-up
+    if ('min' in s.warm) { const m = num(s.warm.min, 0); if (m > 0) w = { type: ty, min: m, dist: nn(s.warm.dist), phase: phaseOf(s.warm.phase) }; }
+    else if (!s.warm.skipped && num(s.warm.sec, 0) > 0) w = { type: ty, min: Math.max(1, Math.round(num(s.warm.sec, 0) / 60)), dist: null, phase: 'warm' }; // earlier timed warm-up
   }
   return { id: String(s.id || uid()), date: s.date, name: String(s.name || (LEGACY_KIND[s.kind]) || 'Workout').slice(0, 40), rid: typeof s.rid === 'string' ? s.rid : '', planId: typeof s.planId === 'string' ? s.planId : '', start: num(s.start, 0), dur, warm: w, ex };
 }
@@ -127,7 +130,7 @@ function cleanData(d, map) {
   }
   return out;
 }
-const defPrefs = () => ({ v: 2, week: ['workout', 'workout', 'workout', 'workout', 'workout', 'rest', 'rest'], goal: 5, unit: 'lb', warm: { on: true, type: 'Jump rope', min: 15 } });
+const defPrefs = () => ({ v: 2, week: ['workout', 'workout', 'workout', 'workout', 'workout', 'rest', 'rest'], goal: 5, unit: 'lb', warm: { on: true, type: 'Jump rope', min: 15, phase: 'warm' } });
 const validChoice = c => c === 'rest' || c === 'workout' || (typeof c === 'string' && /^r:.+/.test(c));
 function cleanPrefs(p) {
   const d = defPrefs();
@@ -136,7 +139,7 @@ function cleanPrefs(p) {
   d.goal = clamp(Math.round(num(p.goal, 5)), 1, 7);
   d.unit = p.unit === 'kg' ? 'kg' : 'lb';
   const w = isObj(p.warm) ? p.warm : { on: p.warm !== false, type: p.warmType }; // earlier shape: warm boolean + warmType
-  d.warm = { on: w.on !== false, type: WARM_TYPES.includes(w.type) ? w.type : 'Jump rope', min: clamp(Math.round(num(w.min, 15)), 1, 600) };
+  d.warm = { on: w.on !== false, type: WARM_TYPES.includes(w.type) ? w.type : 'Jump rope', min: clamp(Math.round(num(w.min, 15)), 1, 600), phase: phaseOf(w.phase) };
   return d;
 }
 
@@ -206,7 +209,7 @@ function cleanActive(a) {
     if (legacy && a.kind === 'cardio' && isObj(a.cardio)) ex.push({ id: uid(), name: String(a.cardio.type || 'Run'), type: 'dist', group: 'Cardio', note: String(a.cardio.notes ?? ''), nOpen: false, last: [], log: [{ ...cleanRow({ d: a.cardio.dist, t: a.cardio.min }), done: true }] });
     const w = isObj(a.warm) ? a.warm : null;
     const timerVersion = w && 'state' in w; // the earlier timed warm-up: included unless skipped
-    const warm = { on: w ? (timerVersion ? !w.skipped : w.on === true) : false, type: w && WARM_TYPES.includes(w.type) ? w.type : 'Jump rope', min: String(w && !timerVersion && w.min != null ? w.min : 15), dist: String(w && w.dist != null ? w.dist : '') };
+    const warm = { on: w ? (timerVersion ? !w.skipped : w.on === true) : false, type: w && WARM_TYPES.includes(w.type) ? w.type : 'Jump rope', min: String(w && !timerVersion && w.min != null ? w.min : 15), dist: String(w && w.dist != null ? w.dist : ''), phase: phaseOf(w && w.phase) };
     return { id: String(a.id || uid()), edit: typeof a.edit === 'string' ? a.edit : '', date: a.date, name: String(a.name || 'Workout').slice(0, 40), rid: typeof a.rid === 'string' ? a.rid : '', planId: typeof a.planId === 'string' ? a.planId : '', startedAt: num(a.startedAt, Date.now()), dur: String(a.dur ?? ''), ex, warm, sig: typeof a.sig === 'string' ? a.sig : '' };
   } catch { return null; }
 }
@@ -380,7 +383,7 @@ function viewWeek() {
       const st = ses ? 'done' : it.skip ? 'skip' : isT ? 'today' : 'up';
       const tag = it.skip && !ses ? '<span class="tag">Skipped</span>' : '';
       const can = !ses && !it.skip && date <= t && it.kind === 'routine' && routineById(it.rid);
-      rows += `<div class="it ${st}"><button class="it-m" data-a="item" data-d="${i}" data-id="${it.id}"><span class="it-t"><span class="it-n">${esc(itemName(it))}</span>${kindTag(ses ? sesKind(ses) : itemKind(it))}</span>${tag}${ses ? `<span class="chk">${ICON.ck}</span>` : ''}</button>${can ? `<button class="mini" data-a="done" data-d="${i}" data-id="${it.id}">Done</button>` : ''}</div>`;
+      rows += `<div class="it ${st}"><button class="it-m" data-a="item" data-d="${i}" data-id="${it.id}"><span class="it-t"><span class="it-n">${esc(ses && ses.name !== 'Workout' ? ses.name : itemName(it))}</span>${kindTag(ses ? sesKind(ses) : itemKind(it))}</span>${tag}${ses ? `<span class="chk">${ICON.ck}</span>` : ''}</button>${can ? `<button class="mini" data-a="done" data-d="${i}" data-id="${it.id}">Done</button>` : ''}</div>`;
       if (st === 'today') rows += `<button class="big" data-a="item" data-d="${i}" data-id="${it.id}">Log</button>`;
     }
     for (const s of wk.filter(s => s.date === date && !linked.has(s.planId)))
@@ -436,7 +439,7 @@ function buildEx(def, exceptId) {
   return e;
 }
 const sigOf = a => a.ex.map(e => e.name + ':' + e.log.length).join('|');
-const newWarm = () => ({ on: prefs.warm.on, type: prefs.warm.type, min: String(prefs.warm.min), dist: '' });
+const newWarm = () => ({ on: prefs.warm.on, type: prefs.warm.type, min: String(prefs.warm.min), dist: '', phase: prefs.warm.phase });
 function makeDraft(o) {
   const r = o.rid ? routineById(o.rid) : null;
   const a = { id: uid(), edit: '', date: o.date || todayS(), name: r ? r.name : o.name || 'Workout', rid: r ? r.id : '', planId: o.planId || '', startedAt: Date.now(), dur: '', ex: r ? r.ex.map(e => buildEx(e)) : [], warm: newWarm(), sig: '' };
@@ -444,7 +447,7 @@ function makeDraft(o) {
 }
 function draftFromSession(s) {
   return { id: s.id, edit: s.id, date: s.date, name: s.name, rid: s.rid, planId: s.planId, startedAt: s.start, dur: s.dur ? String(Math.round(s.dur / 60)) : '', sig: '',
-    warm: s.warm ? { on: true, type: s.warm.type, min: String(s.warm.min), dist: s.warm.dist != null ? String(s.warm.dist) : '' } : { on: false, type: prefs.warm.type, min: String(prefs.warm.min), dist: '' },
+    warm: s.warm ? { on: true, type: s.warm.type, min: String(s.warm.min), dist: s.warm.dist != null ? String(s.warm.dist) : '', phase: phaseOf(s.warm.phase) } : { on: false, type: prefs.warm.type, min: String(prefs.warm.min), dist: '', phase: prefs.warm.phase },
     ex: s.ex.map(e => ({ id: uid(), name: e.name, type: e.type, group: e.group, note: e.note || '', nOpen: false, last: lastFor(e.name, s.id), log: e.sets.map(x => ({ ...rowFromSet(x, e), done: true })) })) };
 }
 function openDraft(make) { const f = () => { active = make(); saveActive(); go({ n: 'log' }); }; if (active) ask('Replace the log in progress?', 'Replace', f); else f(); }
@@ -461,7 +464,7 @@ function logBlank() { const t = todayS(), p = plannedFor(t); logFor(t, p && p.it
 function openEdit(id) { const s = data.sessions.find(x => x.id === id); if (s) openDraft(() => draftFromSession(s)); }
 function sessionFromDraft(a) {
   const ex = a.ex.map(e => ({ name: e.name, type: e.type, group: e.group, note: e.note, sets: e.log.filter(s => s.done && rowHas(s, e)).map(s => setFromRow(s, e)) })).filter(e => e.sets.length);
-  const wm = nn(a.warm.min), warm = a.warm.on && wm > 0 ? { type: a.warm.type, min: wm, dist: nn(a.warm.dist) } : null;
+  const wm = nn(a.warm.min), warm = a.warm.on && wm > 0 ? { type: a.warm.type, min: wm, dist: nn(a.warm.dist), phase: phaseOf(a.warm.phase) } : null;
   return { id: a.id, date: a.date, name: a.name, rid: a.rid, planId: a.planId, start: a.startedAt, dur: Math.round((nn(a.dur) || 0) * 60), warm, ex };
 }
 function planLink(a) { // keep the link if the date still matches its plan item, else find today's/that day's open item
@@ -481,7 +484,7 @@ function commitLog(ses, refresh) {
   const a = active; closeSheet();
   ses.planId = planLink(a);
   const wm = nn(a.warm.min);
-  prefs.warm = { on: !!a.warm.on, type: a.warm.type, min: wm > 0 ? Math.round(wm) : prefs.warm.min }; savePrefs();
+  prefs.warm = { on: !!a.warm.on, type: a.warm.type, min: wm > 0 ? Math.round(wm) : prefs.warm.min, phase: phaseOf(a.warm.phase) }; savePrefs();
   const r = !a.edit && a.rid && routineById(a.rid);
   if (r && refresh) r.ex = cleanRoutine({ name: r.name, ex: a.ex.map(routineExFromActive) }).ex;
   const c = cleanSession(ses);
@@ -514,8 +517,9 @@ function viewLog() {
   return { bar, html: h };
 }
 function warmCard(w) {
-  if (!w.on) return `<div class="card warm-s"><span class="lab">Warm-up</span><span class="sub"></span><button class="mini" data-a="wadd">Add</button></div>`;
-  return `<div class="card"><div class="warm-s" style="padding:0 0 .6rem"><span class="lab">Warm-up</span><span class="sub"></span><button class="mini" data-a="wrm">Remove</button></div>
+  if (!w.on) return `<div class="card warm-s"><span class="lab">Warm-up / cool-down</span><span class="sub"></span><button class="mini" data-a="wadd">Add</button></div>`;
+  return `<div class="card"><div class="warm-s" style="padding:0 0 .6rem"><span class="lab">${PHASES[phaseOf(w.phase)]}</span><span class="sub"></span><button class="mini" data-a="wrm">Remove</button></div>
+    <div class="seg sm" style="margin-bottom:.6rem">${Object.entries(PHASES).map(([k, v]) => `<button data-a="wphase" data-v="${k}" aria-pressed="${phaseOf(w.phase) === k}">${v}</button>`).join('')}</div>
     <div class="chips">${WARM_TYPES.map(t => `<button class="chip" data-a="wtype" data-t="${t}" aria-pressed="${w.type === t}">${t}</button>`).join('')}</div>
     <div class="tgt"><span class="sub">Minutes</span><span class="step lg"><button data-a="wstep" data-d="-5" aria-label="Less">−</button><input class="stin" inputmode="numeric" data-in="wmin" value="${esc(w.min)}" aria-label="Minutes"><button data-a="wstep" data-d="5" aria-label="More">+</button></span></div>
     <div class="tgt"><span class="sub">Distance</span><input class="txt dist" inputmode="decimal" data-in="wdist" placeholder="${distU()}" value="${esc(w.dist)}" aria-label="Distance"></div></div>`;
@@ -658,10 +662,34 @@ function viewSettings() {
   const step = (lab, f, v, d, suf = '') => `<li class="sr"><span>${lab}</span><span class="step"><button data-a="pstep" data-f="${f}" data-d="-${d}" aria-label="Less">−</button><b>${v}${suf}</b><button data-a="pstep" data-f="${f}" data-d="${d}" aria-label="More">+</button></span></li>`;
   const seg = (lab, a, opts, cur) => `<li class="sr"><span>${lab}</span><div class="seg sm">${opts.map(([v, n]) => `<button data-a="${a}" data-v="${v}" aria-pressed="${String(cur) === String(v)}">${n}</button>`).join('')}</div></li>`;
   const h = `<div class="lab">Goal</div><ul class="list">${step('Workouts per week', 'goal', prefs.goal, 1)}</ul>
-  <div class="lab">Workout</div><ul class="list">${seg('Warm-up by default', 'pwarmon', [[1, 'On'], [0, 'Off']], prefs.warm.on ? 1 : 0)}${seg('Unit', 'punit', [['lb', 'lb'], ['kg', 'kg']], prefs.unit)}</ul>
-  <div class="lab">Data</div><ul class="list"><li><button class="row" data-a="export"><span class="g"><b>Export backup</b></span></button></li><li><button class="row" data-a="import"><span class="g"><b>Import backup</b></span></button></li><li><button class="row warn" data-a="erase"><span class="g"><b>Erase all</b></span></button></li></ul>
+  <div class="lab">Workout</div><ul class="list">${seg('Warm-up / cool-down', 'pwarmon', [[1, 'On'], [0, 'Off']], prefs.warm.on ? 1 : 0)}${seg('Unit', 'punit', [['lb', 'lb'], ['kg', 'kg']], prefs.unit)}</ul>
+  <div class="lab">Data</div><ul class="list"><li><button class="row" data-a="export"><span class="g"><b>Export backup</b></span></button></li><li><button class="row" data-a="import"><span class="g"><b>Import backup</b></span></button></li><li><button class="row" data-a="paste"><span class="g"><b>Add workouts from text</b><small>Paste a workout Claude wrote for you</small></span></button></li><li><button class="row warn" data-a="erase"><span class="g"><b>Erase all</b></span></button></li></ul>
   <input type="file" id="file" accept="application/json,.json" hidden>`;
   return { bar: `${back('week')}<h1 class="wm">Settings</h1>`, html: h };
+}
+
+/* ---------- add sessions (paste or file): { app:'workout', add:{ sessions:[Session] } }; never replaces anything ---------- */
+function addList(j) {
+  if (!isObj(j)) return null;
+  const a = isObj(j.add) ? j.add : j;
+  return Array.isArray(a.sessions) ? a.sessions : isDate(a.date) ? [a] : null;
+}
+function addSessions(list) {
+  const out = [];
+  for (const raw of list) {
+    const c = cleanSession(raw); if (!c) continue;
+    if (data.sessions.some(s => s.id === c.id)) continue; // already added
+    if (!c.start) c.start = parseD(c.date).getTime() + 12 * 36e5;
+    if (!c.planId) { const p = plannedFor(c.date, c.rid); if (p) c.planId = p.mon + ':' + p.it.id; }
+    data.sessions.push(c); out.push(c);
+  }
+  if (out.length) { saveData(); weekOff = Math.round((parseD(mondayOf(out[0].date)) - parseD(mondayOf(todayS()))) / 6048e5); toast(out.length === 1 ? 'Added ' + out[0].name : `Added ${out.length} workouts`); go({ n: 'week' }); }
+  return out.length;
+}
+function addFromText(txt) {
+  let j = null;
+  try { j = JSON.parse(txt); } catch { const m = txt.match(/\{[\s\S]*\}/); if (m) try { j = JSON.parse(m[0]); } catch {} }
+  const l = addList(j); return l ? addSessions(l) : 0;
 }
 
 /* ---------- events ---------- */
@@ -699,6 +727,7 @@ const A = {
   wadd: () => { active.warm.on = true; saveActive(); render(); },
   wrm: () => { active.warm.on = false; saveActive(); render(); },
   wtype: b => { active.warm.type = b.dataset.t; saveActive(); render(); },
+  wphase: b => { active.warm.phase = phaseOf(b.dataset.v); saveActive(); render(); },
   wstep: b => { const w = active.warm; w.min = String(Math.max(0, (nn(w.min) || 0) + +b.dataset.d)); saveActive(); render(); },
   /* settings */
   pstep: b => { const f = b.dataset.f; prefs[f] = clamp(prefs[f] + +b.dataset.d, 1, 7); savePrefs(); render(); },
@@ -709,6 +738,8 @@ const A = {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `workout-backup-${todayS()}.json`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   },
   import: () => $('#file').click(),
+  paste: () => sheet(`<h2>Add workouts</h2><textarea class="txt" id="pt" placeholder="Paste here" style="height:9rem"></textarea><div class="two" style="margin-top:.75rem"><button class="sec-b" data-s="no">Cancel</button><button class="pri" data-s="ok">Add</button></div>`,
+    { no: closeSheet, ok: () => { const v = ($('#pt').value || '').trim(); closeSheet(); if (!addFromText(v)) toast('Nothing to add'); } }),
   erase: () => ask('Erase all workout data?', 'Erase all', () => { data = cleanData(null); prefs = defPrefs(); active = null; ['data', 'prefs', 'active'].forEach(k => localStorage.removeItem(K[k])); weekOff = 0; toast('Erased'); go({ n: 'settings' }); }),
   /* routines */
   rnew: () => nameSheet('New routine', '', 'Create', v => { const r = routineFromRows(v || 'New routine', []); go({ n: 'routine', id: r.id }); }),
@@ -746,6 +777,7 @@ document.addEventListener('change', e => {
   const f = e.target.files[0]; e.target.value = '';
   f.text().then(txt => {
     const j = JSON.parse(txt);
+    if (isObj(j) && !isObj(j.data) && addList(j)) { if (!addSessions(addList(j))) toast('Already added'); return; }
     if (!isObj(j) || !isObj(j.data)) throw 0;
     const m = migrate(j.data, j.prefs);
     ask(`Replace everything with this backup (${m.data.sessions.length} sessions)?`, 'Import', () => { data = m.data; prefs = m.prefs; saveData(); savePrefs(); toast('Imported'); render(); }, false);
