@@ -19,7 +19,7 @@ Settings > Sync with GitHub: a private repo (default `<owner>/workout-data`) and
 - `inbox/*.json`: workouts dropped in from elsewhere (e.g. Claude logging one for you), same shape as "Add workouts from text". Picked up on open and on return to the app, added (ids already taken are skipped), then deleted from the inbox.
 - Keys: `workout:ghToken`, `workout:ghRepo`, `workout:ghSeen`, `workout:ghLast`, `workout:ghStat`.
 
-Updates apply on their own: the page checks for a new service worker on open and on return, and reloads once it takes over.
+Updates apply on their own: the service worker is network first (cache when offline or slow), checks for a new version on open and on return, and the page reloads once a new one takes over.
 
 ## Data
 Everything stays on the device in `localStorage`. Export backup (Settings) gives a JSON copy including routines and custom exercises.
