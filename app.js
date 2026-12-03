@@ -781,6 +781,7 @@ function ghConnectSheet() {
       let repo = ($('#ghr').value || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$|\/+$/g, '');
       const tok = ($('#ght').value || '').replace(/[^A-Za-z0-9_]/g, ''); // tokens are only letters, digits and _ (drops pasted spaces and invisible characters)
       if (!tok) return msg('Paste the token first.', true);
+      if (/^github_pat_/.test(tok) && tok.length !== 93) return msg(`That token is ${tok.length} characters, but GitHub's are 93, so part of it didn't copy. Use the copy button next to the token on GitHub (regenerate it if it's no longer shown).`, true);
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return msg('Repo should look like owner/name.', true);
       b.disabled = true; msg('Checking…');
       const oldR = lsRaw(GH.repo), oldT = ghTok(), fail = t => { lsPut(GH.repo, oldR || null); lsPut(GH.token, oldT || null); b.disabled = false; msg(t, true); };
