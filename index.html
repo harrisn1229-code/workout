@@ -29,6 +29,12 @@
 <div id="toast" class="toast" hidden></div>
 <dialog id="sheet"></dialog>
 <script src="app.js"></script>
-<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}))}</script>
+<script>
+/* New versions apply on their own: check for one on open and on return, reload once it takes over (the Log draft is saved). */
+if('serviceWorker' in navigator){const had=!!navigator.serviceWorker.controller;let reg=null,done=false;
+navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!done){done=true;location.reload()}});
+addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').then(r=>{reg=r;r.update()}).catch(()=>{}));
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&reg)reg.update().catch(()=>{})})}
+</script>
 </body>
 </html>

@@ -190,8 +190,8 @@ let prefs, data, active;
   data = m.data; prefs = m.prefs;
   if (m.migrated) { lsSet(K.data, data); lsSet(K.prefs, prefs); }
 }
-const savePrefs = () => lsSet(K.prefs, prefs);
-const saveData = () => lsSet(K.data, data);
+const savePrefs = () => { lsSet(K.prefs, prefs); schedPush(); };
+const saveData = () => { lsSet(K.data, data); schedPush(); };
 const saveActive = () => active ? lsSet(K.active, active) : localStorage.removeItem(K.active);
 
 /* ---------- draft: the Log screen's working copy, kept in workout:active ---------- */
@@ -663,6 +663,7 @@ function viewSettings() {
   const seg = (lab, a, opts, cur) => `<li class="sr"><span>${lab}</span><div class="seg sm">${opts.map(([v, n]) => `<button data-a="${a}" data-v="${v}" aria-pressed="${String(cur) === String(v)}">${n}</button>`).join('')}</div></li>`;
   const h = `<div class="lab">Goal</div><ul class="list">${step('Workouts per week', 'goal', prefs.goal, 1)}</ul>
   <div class="lab">Workout</div><ul class="list">${seg('Warm-up / cool-down', 'pwarmon', [[1, 'On'], [0, 'Off']], prefs.warm.on ? 1 : 0)}${seg('Unit', 'punit', [['lb', 'lb'], ['kg', 'kg']], prefs.unit)}</ul>
+  <div class="lab">Sync</div><ul class="list">${syncRow()}</ul>
   <div class="lab">Data</div><ul class="list"><li><button class="row" data-a="export"><span class="g"><b>Export backup</b></span></button></li><li><button class="row" data-a="import"><span class="g"><b>Import backup</b></span></button></li><li><button class="row" data-a="paste"><span class="g"><b>Add workouts from text</b><small>Paste a workout Claude wrote for you</small></span></button></li><li><button class="row warn" data-a="erase"><span class="g"><b>Erase all</b></span></button></li></ul>
   <input type="file" id="file" accept="application/json,.json" hidden>`;
   return { bar: `${back('week')}<h1 class="wm">Settings</h1>`, html: h };
@@ -674,7 +675,7 @@ function addList(j) {
   const a = isObj(j.add) ? j.add : j;
   return Array.isArray(a.sessions) ? a.sessions : isDate(a.date) ? [a] : null;
 }
-function addSessions(list) {
+function addSessions(list, quiet) {
   const out = [];
   for (const raw of list) {
     const c = cleanSession(raw); if (!c) continue;
@@ -683,13 +684,101 @@ function addSessions(list) {
     if (!c.planId) { const p = plannedFor(c.date, c.rid); if (p) c.planId = p.mon + ':' + p.it.id; }
     data.sessions.push(c); out.push(c);
   }
-  if (out.length) { saveData(); weekOff = Math.round((parseD(mondayOf(out[0].date)) - parseD(mondayOf(todayS()))) / 6048e5); toast(out.length === 1 ? 'Added ' + out[0].name : `Added ${out.length} workouts`); go({ n: 'week' }); }
+  if (out.length) {
+    saveData(); toast(out.length === 1 ? 'Added ' + out[0].name : `Added ${out.length} workouts`);
+    if (quiet) { if (view.n !== 'log') render(); }
+    else { weekOff = Math.round((parseD(mondayOf(out[0].date)) - parseD(mondayOf(todayS()))) / 6048e5); go({ n: 'week' }); }
+  }
   return out.length;
 }
 function addFromText(txt) {
   let j = null;
   try { j = JSON.parse(txt); } catch { const m = txt.match(/\{[\s\S]*\}/); if (m) try { j = JSON.parse(m[0]); } catch {} }
   const l = addList(j); return l ? addSessions(l) : 0;
+}
+
+/* ---------- GitHub sync (optional) ----------
+ A private repo (default <owner>/workout-data) with a fine-grained token that can only read and write its contents.
+   workout.json  backup of this device's data + prefs, written after changes (only when something changed)
+   inbox/*.json  workouts dropped in from elsewhere (e.g. Claude logging one for you), same shape as "Add workouts
+                 from text"; picked up on open / return to the app, added, then deleted from the inbox.
+ Keys: workout:ghToken, workout:ghRepo, workout:ghSeen (inbox ids already taken), workout:ghLast (last pushed copy), workout:ghStat */
+const GH = { token: 'workout:ghToken', repo: 'workout:ghRepo', seen: 'workout:ghSeen', last: 'workout:ghLast', stat: 'workout:ghStat' };
+const lsRaw = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+const lsPut = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} };
+const ghOwner = () => (location.hostname.match(/^([^.]+)\.github\.io$/i) || [])[1] || '';
+const ghDefRepo = () => ghOwner() ? ghOwner() + '/workout-data' : '';
+const ghRepo = () => lsRaw(GH.repo) || ghDefRepo();
+const ghTok = () => lsRaw(GH.token);
+const ghPath = p => p.split('/').map(encodeURIComponent).join('/');
+async function gh(path, opt = {}) {
+  const r = await fetch('https://api.github.com/repos/' + ghRepo() + path, { ...opt, cache: 'no-store',
+    headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + ghTok(), ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } });
+  if (r.status === 404) return null;
+  if (!r.ok) { const e = new Error('GitHub ' + r.status); e.status = r.status; throw e; }
+  return r.status === 204 ? {} : r.json();
+}
+const b64e = str => { const b = new TextEncoder().encode(str); let o = ''; for (let i = 0; i < b.length; i += 0x8000) o += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(o); };
+const b64d = str => new TextDecoder().decode(Uint8Array.from(atob(String(str).replace(/\s/g, '')), c => c.charCodeAt(0)));
+async function pullInbox() {
+  const list = await gh('/contents/inbox'); if (!Array.isArray(list)) return 0;
+  const seen = new Set(lsGet(GH.seen) || []), got = [];
+  for (const f of list) {
+    if (f.type !== 'file' || !/\.json$/i.test(f.name)) continue;
+    const j = await gh('/contents/' + ghPath(f.path)); let l = null;
+    try { l = addList(JSON.parse(b64d(j.content))); } catch {}
+    for (const x of l || []) { if (!isObj(x)) continue; const id = String(x.id || ''); if (id && seen.has(id)) continue; if (id) seen.add(id); got.push(x); }
+    if (l) try { await gh('/contents/' + ghPath(f.path), { method: 'DELETE', body: JSON.stringify({ message: 'Workout: picked up ' + f.name, sha: f.sha }) }); } catch {}
+  }
+  lsSet(GH.seen, [...seen].slice(-500));
+  return got.length ? addSessions(got, true) : 0;
+}
+let ghSha = null;
+async function pushBackup() {
+  const body = JSON.stringify({ app: 'workout', v: 2, data, prefs }, null, 1);
+  if (body === lsRaw(GH.last)) return;
+  const put = sha => gh('/contents/workout.json', { method: 'PUT', body: JSON.stringify({ message: 'Workout backup', content: b64e(body), ...(sha ? { sha } : {}) }) });
+  if (ghSha == null) { const cur = await gh('/contents/workout.json'); ghSha = cur ? cur.sha : ''; }
+  let r;
+  try { r = await put(ghSha); }
+  catch (e) { if (e.status !== 409 && e.status !== 422) throw e; const cur = await gh('/contents/workout.json'); ghSha = cur ? cur.sha : ''; r = await put(ghSha); }
+  ghSha = r && r.content ? r.content.sha : null; lsPut(GH.last, body);
+}
+let ghBusy = false, ghAgain = false, ghTimer = 0, ghPulled = 0;
+async function syncNow(pull = true) {
+  if (!ghTok() || !ghRepo()) return;
+  if (ghBusy) { ghAgain = true; return; }
+  ghBusy = true;
+  try { if (pull) { ghPulled = Date.now(); await pullInbox(); } await pushBackup(); lsSet(GH.stat, { at: Date.now(), err: '' }); }
+  catch (e) { lsSet(GH.stat, { at: Date.now(), err: e.status === 401 || e.status === 403 ? 'Token not accepted' : navigator.onLine === false ? 'Offline' : String(e.message || 'Failed') }); }
+  ghBusy = false;
+  if (view.n === 'settings') render();
+  if (ghAgain) { ghAgain = false; syncNow(false); }
+}
+function schedPush() { if (!ghTok()) return; clearTimeout(ghTimer); ghTimer = setTimeout(() => syncNow(false), 3000); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - ghPulled > 30000) syncNow(); });
+addEventListener('online', () => syncNow());
+function syncRow() {
+  if (!ghTok()) return `<li><button class="row" data-a="ghcon"><span class="g"><b>Sync with GitHub</b><small>Backup, and lets Claude log workouts for you</small></span></button></li>`;
+  const st = lsGet(GH.stat) || {}, ago = st.at ? Math.round((Date.now() - st.at) / 60000) : null;
+  const msg = st.err ? st.err : ago == null ? 'Not synced yet' : ago < 1 ? 'Synced just now' : ago < 60 ? `Synced ${ago} min ago` : `Synced ${fmtShort(iso(new Date(st.at)))}`;
+  return `<li><button class="row" data-a="ghnow"><span class="g"><b>Sync now</b><small>${esc(ghRepo())} · ${esc(msg)}</small></span></button></li><li><button class="row warn" data-a="ghoff"><span class="g"><b>Turn off sync</b></span></button></li>`;
+}
+function ghConnectSheet() {
+  sheet(`<h2>Sync with GitHub</h2><p class="sheet-p" style="font-size:.875rem">A private repo plus a fine-grained token with Contents read and write on just that repo.</p>
+    <input class="txt" id="ghr" placeholder="owner/repo" autocomplete="off" autocapitalize="off" value="${esc(ghRepo())}">
+    <input class="txt" id="ght" placeholder="Token (github_pat_…)" autocomplete="off" autocapitalize="off" style="margin-top:.5rem">
+    <div class="two" style="margin-top:.75rem"><button class="sec-b" data-s="no">Cancel</button><button class="pri" data-s="ok">Connect</button></div>`, {
+    no: closeSheet,
+    ok: async b => {
+      const repo = ($('#ghr').value || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$|\/$/g, ''), tok = ($('#ght').value || '').trim();
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !tok) return toast('Repo and token needed');
+      const oldR = lsRaw(GH.repo), oldT = ghTok(); lsPut(GH.repo, repo); lsPut(GH.token, tok); b.disabled = true;
+      let ok = false; try { ok = !!(await gh('')); } catch {}
+      if (!ok) { lsPut(GH.repo, oldR || null); lsPut(GH.token, oldT || null); b.disabled = false; return toast('Repo not found with that token'); }
+      ghSha = null; lsPut(GH.last, null); closeSheet(); toast('Connected'); await syncNow();
+    },
+  });
 }
 
 /* ---------- events ---------- */
@@ -738,6 +827,9 @@ const A = {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `workout-backup-${todayS()}.json`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   },
   import: () => $('#file').click(),
+  ghcon: () => ghConnectSheet(),
+  ghnow: () => { toast('Syncing…'); syncNow(); },
+  ghoff: () => ask('Turn off GitHub sync on this device? Nothing is deleted.', 'Turn off', () => { [GH.token, GH.last, GH.stat].forEach(k => lsPut(k, null)); ghSha = null; render(); }),
   paste: () => sheet(`<h2>Add workouts</h2><textarea class="txt" id="pt" placeholder="Paste here" style="height:9rem"></textarea><div class="two" style="margin-top:.75rem"><button class="sec-b" data-s="no">Cancel</button><button class="pri" data-s="ok">Add</button></div>`,
     { no: closeSheet, ok: () => { const v = ($('#pt').value || '').trim(); closeSheet(); if (!addFromText(v)) toast('Nothing to add'); } }),
   erase: () => ask('Erase all workout data?', 'Erase all', () => { data = cleanData(null); prefs = defPrefs(); active = null; ['data', 'prefs', 'active'].forEach(k => localStorage.removeItem(K[k])); weekOff = 0; toast('Erased'); go({ n: 'settings' }); }),
@@ -787,4 +879,5 @@ document.addEventListener('change', e => {
 /* ---------- boot ---------- */
 if (active) view = { n: 'log' };
 render();
+syncNow();
 window.__w = { get data() { return data; }, get prefs() { return prefs; }, get active() { return active; } }; // debugging aid

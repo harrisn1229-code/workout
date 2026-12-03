@@ -13,6 +13,14 @@ No timers, no keep-awake, no sounds, no notifications: it is a notebook you fill
 - History (sessions, per-exercise), light/dark, lb/kg, export/import backup, erase all.
 - **Add workouts from text** (Settings): paste `{ "app":"workout", "add":{ "sessions":[Session] } }` (e.g. a workout Claude wrote out) to add sessions without replacing anything; already-added ids are skipped, and each links to that day's open plan item. Import backup accepts the same file.
 
+## Sync (optional)
+Settings > Sync with GitHub: a private repo (default `<owner>/workout-data`) and a fine-grained token with Contents read/write on only that repo, saved on the device.
+- `workout.json` in that repo: backup of data + prefs, written a few seconds after changes (skipped when nothing changed).
+- `inbox/*.json`: workouts dropped in from elsewhere (e.g. Claude logging one for you), same shape as "Add workouts from text". Picked up on open and on return to the app, added (ids already taken are skipped), then deleted from the inbox.
+- Keys: `workout:ghToken`, `workout:ghRepo`, `workout:ghSeen`, `workout:ghLast`, `workout:ghStat`.
+
+Updates apply on their own: the page checks for a new service worker on open and on return, and reloads once it takes over.
+
 ## Data
 Everything stays on the device in `localStorage`. Export backup (Settings) gives a JSON copy including routines and custom exercises.
 - `workout:v1` data `{ v:2, sessions, routines, exercises, weeks }`

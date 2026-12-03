@@ -1,5 +1,5 @@
 /* Cache-first for the app's own files. Raise VERSION whenever any file changes. */
-const VERSION = 'workout-v5';
+const VERSION = 'workout-v6';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'fonts/big-shoulders-display.woff2'];
 
 self.addEventListener('install', e => {
