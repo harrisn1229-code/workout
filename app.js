@@ -715,7 +715,7 @@ async function gh(path, opt = {}) {
   const r = await fetch('https://api.github.com/repos/' + ghRepo() + path, { ...opt, cache: 'no-store',
     headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + ghTok(), ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } });
   if (r.status === 404) return null;
-  if (!r.ok) { const e = new Error('GitHub ' + r.status); e.status = r.status; throw e; }
+  if (!r.ok) { let m = ''; try { m = (await r.json()).message || ''; } catch {} const e = new Error('GitHub ' + r.status + (m ? ': ' + m : '')); e.status = r.status; e.gh = m; throw e; }
   return r.status === 204 ? {} : r.json();
 }
 const b64e = str => { const b = new TextEncoder().encode(str); let o = ''; for (let i = 0; i < b.length; i += 0x8000) o += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(o); };
@@ -766,7 +766,8 @@ function syncRow() {
 }
 async function ghUserFetch(path, tok) { // /user endpoints, to tell a bad token apart from a repo the token can't see
   const r = await fetch('https://api.github.com' + path, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + tok } });
-  return { status: r.status, body: r.ok ? await r.json() : null };
+  let body = null; try { body = await r.json(); } catch {}
+  return { status: r.status, body: r.ok ? body : null, msg: body && body.message || '' };
 }
 function ghConnectSheet() {
   sheet(`<h2>Sync with GitHub</h2><p class="sheet-p" style="font-size:.875rem">A private repo plus a fine-grained token with Contents read and write on just that repo.</p>
@@ -778,7 +779,7 @@ function ghConnectSheet() {
     ok: async b => {
       const msg = (t, bad) => { const m = $('#ghm'); if (!m) return; m.hidden = !t; m.textContent = t || ''; m.classList.toggle('bad', !!bad); };
       let repo = ($('#ghr').value || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$|\/+$/g, '');
-      const tok = ($('#ght').value || '').replace(/\s+/g, '');
+      const tok = ($('#ght').value || '').replace(/[^A-Za-z0-9_]/g, ''); // tokens are only letters, digits and _ (drops pasted spaces and invisible characters)
       if (!tok) return msg('Paste the token first.', true);
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return msg('Repo should look like owner/name.', true);
       b.disabled = true; msg('Checking…');
@@ -788,7 +789,7 @@ function ghConnectSheet() {
         let ok = !!(await gh(''));
         if (!ok) {
           const u = await ghUserFetch('/user', tok);
-          if (u.status === 401) return fail("GitHub didn't accept that token. Copy it again (it starts with github_pat_) and paste it here.");
+          if (u.status === 401 || u.status === 403) return fail(`GitHub didn't accept that token (${u.status}${u.msg ? ': ' + u.msg : ''}). Copy it again (it starts with github_pat_) and paste it here.`);
           // the token works but can't see that repo: use the repo it can see, if that's clear
           const l = await ghUserFetch('/user/repos?per_page=100&sort=updated', tok), all = Array.isArray(l.body) ? l.body : [];
           const pick = all.filter(r => r.private && r.full_name.toLowerCase() !== (ghOwner() + '/workout').toLowerCase());
@@ -797,7 +798,7 @@ function ghConnectSheet() {
           if (!ok) return fail(`The token works, but it can't see ${repo}. On GitHub, edit the token: Repository access › Only select repositories › add your private workout-data repo, and give it Contents: Read and write.`);
         }
       } catch (e) {
-        return fail(e.status === 401 || e.status === 403 ? "GitHub didn't accept that token. Copy it again (it starts with github_pat_) and paste it here." : "Couldn't reach GitHub. Check your connection and try again.");
+        return fail(e.status ? `GitHub said ${e.status}${e.gh ? ': ' + e.gh : ''} (checking ${repo}, token ${tok.length} characters).` : `Couldn't reach GitHub (${e.message || e}). Check your connection and try again.`);
       }
       ghSha = null; lsPut(GH.last, null); msg('Connected. Syncing…');
       await syncNow();
